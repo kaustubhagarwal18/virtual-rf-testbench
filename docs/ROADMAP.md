@@ -82,7 +82,9 @@
    tests. The Argo CD Application and the minikube values file that pins the image tags are
    drafted (`gitops/`, ADR 0030) and checked by `tests/unit/gitops/`, but not yet synced to
    a live cluster. Both images are published for `linux/amd64` only, so on an Apple silicon
-   Mac they may need `linux/arm64` builds first. OpenBao and observability, including
+   Mac they may need `linux/arm64` builds first. Native arm64 builds are drafted in CI
+   (ADR 0031) but not yet run on GitHub; once they publish, the minikube values move to the
+   first multi-architecture tag. OpenBao and observability, including
    metrics and SLOs for the triage API, are planned.
 4. **The tag-bump pull request.** CI opens a pull request that bumps the tags in
    `gitops/envs/minikube/values.yaml` to the ones the publish job just pushed. Today they

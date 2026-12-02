@@ -1,0 +1,50 @@
+name: Push one architecture's image
+description: >-
+  Push a loaded image as <version>-<sha7>-<arch>, then fail unless the registry's manifest
+  points at the same image config (the image ID) the build job scanned. The publish job later
+  joins both architectures' pushes under <version>-<sha7>.
+inputs:
+  local-image:
+    description: The loaded image's local name, from the load-image action.
+    required: true
+  expected-id:
+    description: The image ID the build job recorded, from the load-image action.
+    required: true
+  repository:
+    description: The GitHub Container Registry repository, such as virtual-rf-testbench-simulators.
+    required: true
+  arch:
+    description: The architecture this image was built for, amd64 or arm64.
+    required: true
+outputs:
+  tag:
+    description: The multi-architecture tag both pushes belong under, without the -<arch> suffix.
+    value: ${{ steps.push.outputs.tag }}
+runs:
+  using: composite
+  steps:
+    - name: Push the image and check the registry holds the scanned config
+      id: push
+      shell: bash
+      env:
+        LOCAL_IMAGE: ${{ inputs.local-image }}
+        EXPECTED_ID: ${{ inputs.expected-id }}
+        REPOSITORY: ${{ inputs.repository }}
+        ARCH: ${{ inputs.arch }}
+      run: |
+        owner=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+        tag="ghcr.io/${owner}/${REPOSITORY}:${LOCAL_IMAGE##*:}-${GITHUB_SHA::7}"
+        built_arch=$(docker image inspect --format '{{.Architecture}}' "$LOCAL_IMAGE")
+        if [ "$built_arch" != "$ARCH" ]; then
+          echo "::error::$LOCAL_IMAGE is $built_arch, expected $ARCH; the artifacts are mixed up"
+          exit 1
+        fi
+        docker tag "$LOCAL_IMAGE" "${tag}-${ARCH}"
+        docker push "${tag}-${ARCH}"
+        pushed=$(docker buildx imagetools inspect --raw "${tag}-${ARCH}" | jq -r '.config.digest')
+        if [ "$pushed" != "$EXPECTED_ID" ]; then
+          echo "::error::${tag}-${ARCH} has config $pushed, but the scanned image is $EXPECTED_ID"
+          exit 1
+        fi
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        echo "Pushed \`${tag}-${ARCH}\` (image ID \`$pushed\`)" >> "$GITHUB_STEP_SUMMARY"
