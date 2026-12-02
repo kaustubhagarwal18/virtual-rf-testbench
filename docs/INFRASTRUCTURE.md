@@ -115,7 +115,10 @@ token and seccomp `RuntimeDefault`, as in compose.
 
 **The history claim outlives the release.** It is annotated `helm.sh/resource-policy:
 keep`, so `helm uninstall`, and an upgrade that turns `triage.persistence.enabled` off,
-leave it in place; Helm stops managing it. Turning persistence off moves `/data` to an
+leave it in place; Helm stops managing it. Argo CD renders the chart with `helm template`
+and ignores that annotation, so the claim also carries `argocd.argoproj.io/sync-options:
+Prune=false,Delete=false`: Argo CD neither prunes it when it leaves the rendered output nor
+deletes it with the Application. Turning persistence off moves `/data` to an
 emptyDir, so the kept claim goes unused and new runs are lost with the pod. To delete the
 history on purpose, back it up first. The claim's name depends on the release name and the
 overrides, so find it by its labels instead: with `NAMESPACE` and `RELEASE` set, list it,

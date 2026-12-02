@@ -9,6 +9,11 @@ it, so the package version moves only with a release.
 
 ### Added
 
+- **Argo CD keeps the triage history claim:** the claim carries
+  `argocd.argoproj.io/sync-options: Prune=false,Delete=false` next to Helm's
+  `resource-policy: keep`, which Argo CD ignores, so neither a prune nor deleting the
+  Application removes the history.
+
 - **Helm chart** (`charts/virtual-rf-testbench/`, ADR 0029): Deployments and Services for
   the generator, analyzer and triage API, separate admin Services, a claim for the triage
   history that Helm keeps on uninstall, and optional ingress NetworkPolicies. Every
