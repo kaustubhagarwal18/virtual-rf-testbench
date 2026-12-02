@@ -16,6 +16,9 @@ Three more endpoints answer separate operational questions (triage.health):
   and dashboards, never for a probe, so an Ollama outage can't get a healthy process
   restarted.
 
+`GET /metrics` serves request counts and durations for `/triage` and `/history` in
+Prometheus' text format (triage.metrics); probes and health checks aren't counted.
+
 Everything a request carries is untrusted data: it goes into the prompt as evidence, never
 as instructions, and the model has no tools. The service listens on localhost by default and
 talks to the Ollama at `--ollama-host` (default: this machine's); nothing else leaves it.
@@ -59,6 +62,7 @@ from triage.llm import (
     ModelUnavailableError,
     OllamaProvider,
 )
+from triage.metrics import RequestMetrics, instrument
 from triage.retrieval import (
     DEFAULT_HISTORY,
     DEFAULT_TOP_K,
@@ -558,6 +562,7 @@ def create_app(
     gates: tuple[SourceGate, ...] = SERVICE_GATES,
     *,
     service_health: ServiceHealth = DEFAULT_HEALTH,
+    metrics: RequestMetrics | None = None,
 ) -> FastAPI:
     """Build the service around an injected model and history, so tests can pass fakes.
 
@@ -568,6 +573,7 @@ def create_app(
         top_k: How many past runs to offer with each question.
         gates: The gates the retrieved past runs go through before the model is asked.
         service_health: How readiness and the dependency check are answered.
+        metrics: Where requests are counted; None gives the service a registry of its own.
 
     Returns:
         The application, ready for uvicorn or a test client.
@@ -577,6 +583,7 @@ def create_app(
         description="Is a failed bench run the firmware, the bench or the test?",
         version="0.2.0",
     )
+    instrument(app, metrics if metrics is not None else RequestMetrics())
     # The in-memory history is shared between request threads, so it is used under a lock.
     lock = threading.Lock()
 
