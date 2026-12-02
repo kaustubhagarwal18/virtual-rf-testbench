@@ -105,6 +105,8 @@ metadata:
   name: {{ include "vrf.componentName" (dict "context" . "suffix" "triage-history") }}
   annotations:
     helm.sh/resource-policy: keep
+    # Argo CD renders with helm template and ignores the line above, so it needs its own.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
   labels:
     {{- include "vrf.labels" $component | nindent 4 }}
 spec:

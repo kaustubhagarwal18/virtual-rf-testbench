@@ -90,9 +90,9 @@ affect bench runs.
 
 ## Helm chart
 
-`charts/virtual-rf-testbench/` deploys the same two images to Kubernetes (ADR 0029). Nothing
-has been deployed with it yet; `make chart-lint` and `tests/unit/charts/` check what it
-renders. A release renders:
+`charts/virtual-rf-testbench/` deploys the same two images to Kubernetes (ADR 0029), through
+Argo CD (see "Deploying with Argo CD" below). It hasn't been synced to a cluster yet;
+`make chart-lint` and `tests/unit/charts/` check what it renders. A release renders:
 
 | Object | Port | The chart's policies allow |
 |---|---|---|
@@ -115,7 +115,10 @@ token and seccomp `RuntimeDefault`, as in compose.
 
 **The history claim outlives the release.** It is annotated `helm.sh/resource-policy:
 keep`, so `helm uninstall`, and an upgrade that turns `triage.persistence.enabled` off,
-leave it in place; Helm stops managing it. Turning persistence off moves `/data` to an
+leave it in place; Helm stops managing it. Argo CD renders the chart with `helm template`
+and ignores that annotation, so the claim also carries `argocd.argoproj.io/sync-options:
+Prune=false,Delete=false`: Argo CD neither prunes it when it leaves the rendered output nor
+deletes it with the Application. Turning persistence off moves `/data` to an
 emptyDir, so the kept claim goes unused and new runs are lost with the pod. To delete the
 history on purpose, back it up first. The claim's name depends on the release name and the
 overrides, so find it by its labels instead: with `NAMESPACE` and `RELEASE` set, list it,
@@ -144,6 +147,69 @@ release except the ports in the table above. That is what these policies allow, 
 guarantee: NetworkPolicies are additive, so another policy in the namespace that selects
 these pods can open more, and traffic from a pod's own node, such as the kubelet's probes,
 is always allowed.
+
+## Deploying with Argo CD
+
+Argo CD deploys the chart from `main` (ADR 0030). Nothing here has been synced to a live
+cluster yet.
+
+| File | What it is |
+|---|---|
+| `gitops/applications/virtual-rf-testbench-minikube.yaml` | The Application: the chart at `main`, release `vrf`, namespace `virtual-rf-testbench` |
+| `gitops/envs/minikube/values.yaml` | What minikube changes from the chart's defaults: the two pinned image tags |
+
+Sync is automated, with prune and self-heal: merging a pull request deploys it, and a
+change made with `kubectl` is reverted. To deploy a new image, change its tag in the
+environment's values file in a pull request. `tests/unit/gitops/` checks every Application
+under `gitops/applications/` and renders the chart with its values files.
+
+**One-time bootstrap.** These are the only commands run against the cluster by hand. Start
+minikube (Docker Desktop must be running):
+
+```
+minikube start --memory=3000
+```
+
+Install Argo CD v3.6.1, the version of the `argocd` CLI installed here. Server-side apply is
+needed because some of its CRDs are too large for a client-side apply:
+
+```
+kubectl create namespace argocd
+kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.1/manifests/install.yaml
+kubectl -n argocd rollout status deployment/argocd-server
+```
+
+Hand Argo CD the Application. It reads `main`, so it deploys only what is merged:
+
+```
+kubectl apply -f gitops/applications/virtual-rf-testbench-minikube.yaml
+```
+
+**Watching it sync.** Forward the UI in one terminal, then open https://localhost:8080 and
+log in as `admin` with the initial password:
+
+```
+kubectl -n argocd port-forward svc/argocd-server 8080:443
+```
+
+```
+argocd admin initial-password -n argocd
+```
+
+From the command line, without logging in to the UI:
+
+```
+kubectl -n argocd get application virtual-rf-testbench-minikube
+kubectl -n virtual-rf-testbench get pods
+```
+
+**Known issue: image architecture.** Both published images are `linux/amd64` only, and on
+an Apple silicon Mac the minikube node is `arm64`. Unless the node's container runtime
+emulates amd64, the pods fail with an exec format error. Not yet tried; publishing
+`linux/arm64` images as well is the fix.
+
+**What leaves the machine:** Argo CD clones this public repository from GitHub and the node
+pulls the two public images from `ghcr.io`, both without credentials.
 
 ## CI chain
 

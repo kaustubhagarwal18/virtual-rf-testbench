@@ -481,9 +481,12 @@ def test_every_name_fits_and_stays_distinct(
 
 
 def test_the_history_claim_survives_uninstall(manifests: list[Manifest]) -> None:
-    """The claim is kept by Helm on uninstall, or when persistence is turned off."""
+    """The claim is kept by Helm and by Argo CD, which ignores Helm's resource policy."""
     claim = _find(manifests, "PersistentVolumeClaim", f"{PREFIX}-triage-history")
-    assert claim["metadata"]["annotations"] == {"helm.sh/resource-policy": "keep"}
+    assert claim["metadata"]["annotations"] == {
+        "helm.sh/resource-policy": "keep",
+        "argocd.argoproj.io/sync-options": "Prune=false,Delete=false",
+    }
 
 
 @pytest.mark.parametrize("release", sorted(INVALID_RELEASES))
