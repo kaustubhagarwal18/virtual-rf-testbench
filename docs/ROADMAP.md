@@ -81,10 +81,9 @@
    (`charts/virtual-rf-testbench/`, ADR 0029) and checked by `make chart-lint` and its unit
    tests. The Argo CD Application and the minikube values file that pins the image tags are
    drafted (`gitops/`, ADR 0030) and checked by `tests/unit/gitops/`, but not yet synced to
-   a live cluster. Both images are published for `linux/amd64` only, so on an Apple silicon
-   Mac they may need `linux/arm64` builds first. Native arm64 builds are drafted in CI
-   (ADR 0031) but not yet run on GitHub; once they publish, the minikube values move to the
-   first multi-architecture tag. The triage API serves request metrics at `/metrics`, and
+   a live cluster. CI publishes both images for `linux/amd64` and `linux/arm64` (ADR 0031),
+   and the minikube values pin the first multi-architecture tag, `0.1.0-81870d0`, so they
+   run on an Apple silicon node. The triage API serves request metrics at `/metrics`, and
    the chart has recording rules for its availability and latency SLIs, switched off
    (ADR 0032). Planned: Prometheus itself, with a ServiceMonitor for the triage API;
    measuring `/triage` latency, then choosing the SLO targets and the latency threshold

@@ -1,8 +1,8 @@
 # minikube environment: only what differs from the chart's values.yaml.
-# Both tags were pushed by the CI publish job for main at e4c115e (run 45984060022).
-# The images are linux/amd64 only; on an Apple silicon Mac the minikube node is arm64.
+# Both tags were pushed by the CI publish job for main at 81870d0. Each is a
+# multi-architecture index of linux/amd64 and linux/arm64, so it runs on an Apple silicon node.
 images:
   simulators:
-    tag: 0.1.0-e4c115e
+    tag: 0.1.0-81870d0
   triage:
-    tag: 0.1.0-e4c115e
+    tag: 0.1.0-81870d0
