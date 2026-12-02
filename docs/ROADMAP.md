@@ -79,11 +79,14 @@
 3. **The cluster.** k3s runs the same images through Helm charts, deployed by Argo CD from
    Git, with secrets from OpenBao and observability. The chart is drafted
    (`charts/virtual-rf-testbench/`, ADR 0029) and checked by `make chart-lint` and its unit
-   tests, but not yet deployed to a cluster. Argo CD, the environment values files that pin
-   the image tags, OpenBao and observability are planned.
-4. **The tag-bump pull request.** Once a chart's values file pins the image, CI opens a pull
-   request that bumps it to the tag the publish job just pushed. It waits for the chart: there
-   is no file to bump yet.
+   tests. The Argo CD Application and the minikube values file that pins the image tags are
+   drafted (`gitops/`, ADR 0030) and checked by `tests/unit/gitops/`, but not yet synced to
+   a live cluster. Both images are published for `linux/amd64` only, so on an Apple silicon
+   Mac they may need `linux/arm64` builds first. OpenBao and observability, including
+   metrics and SLOs for the triage API, are planned.
+4. **The tag-bump pull request.** CI opens a pull request that bumps the tags in
+   `gitops/envs/minikube/values.yaml` to the ones the publish job just pushed. Today they
+   are changed by hand.
 5. **The rest of the planned triage service.** An ingestion worker, Redis, and Postgres with
    pgvector behind the existing `Retriever` interface, once the history is large enough for
    an in-memory index to matter (ADR 0010).

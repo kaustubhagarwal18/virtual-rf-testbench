@@ -1,0 +1,33 @@
+# The bench and the triage API on minikube, rendered from the chart at main with the
+# minikube values file. Applied once by hand after Argo CD is installed (see
+# docs/INFRASTRUCTURE.md); from then on Argo CD follows main and every change is a pull request.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: virtual-rf-testbench-minikube
+  namespace: argocd
+  # Deleting the Application deletes what it deployed; the history claim opts out.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/kaustubhagarwal18/virtual-rf-testbench.git
+      targetRevision: main
+      path: charts/virtual-rf-testbench
+      helm:
+        releaseName: vrf
+        valueFiles:
+          - $values/gitops/envs/minikube/values.yaml
+    - repoURL: https://github.com/kaustubhagarwal18/virtual-rf-testbench.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: virtual-rf-testbench
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

@@ -9,6 +9,12 @@ it, so the package version moves only with a release.
 
 ### Added
 
+- **Argo CD deploy** (`gitops/`, ADR 0030): an Application that renders the chart from
+  `main` into the `virtual-rf-testbench` namespace with automated sync, prune and
+  self-heal, and a minikube values file pinning both images to `0.1.0-e4c115e`.
+  `tests/unit/gitops/` checks every Application and renders it; `make chart-lint` renders
+  the minikube values. Bootstrap steps are in `docs/INFRASTRUCTURE.md`. Not yet synced to a
+  live cluster.
 - **Argo CD keeps the triage history claim:** the claim carries
   `argocd.argoproj.io/sync-options: Prune=false,Delete=false` next to Helm's
   `resource-policy: keep`, which Argo CD ignores, so neither a prune nor deleting the
@@ -213,6 +219,9 @@ it, so the package version moves only with a release.
 
 ### Known issues
 
+- The published images are `linux/amd64` only; on an Apple silicon Mac the minikube node is
+  `arm64`, so the Argo CD deploy may fail with an exec format error until `linux/arm64`
+  images are published too (not yet tried).
 - The majority vote is confidently wrong on `fixture_skips_reset` (3 of 39 questions): its
   identical history runs are indexed once, and two look-alike runs outvote it. The gate
   answers `UNKNOWN` there (ADR 0019).
