@@ -203,10 +203,9 @@ kubectl -n argocd get application virtual-rf-testbench-minikube
 kubectl -n virtual-rf-testbench get pods
 ```
 
-**Known issue: image architecture.** Both published images are `linux/amd64` only, and on
-an Apple silicon Mac the minikube node is `arm64`. Unless the node's container runtime
-emulates amd64, the pods fail with an exec format error. Not yet tried; publishing
-`linux/arm64` images as well is the fix.
+**Image architecture.** The pinned tags are multi-architecture indexes of `linux/amd64` and
+`linux/arm64` (ADR 0031), so the node pulls the image that matches it, including the `arm64`
+node minikube runs on an Apple silicon Mac.
 
 **What leaves the machine:** Argo CD clones this public repository from GitHub and the node
 pulls the two public images from `ghcr.io`, both without credentials.
