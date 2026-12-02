@@ -9,6 +9,15 @@ it, so the package version moves only with a release.
 
 ### Added
 
+- **Triage API metrics** (`triage/metrics.py`, ADR 0032): `GET /metrics` serves
+  `triage_http_requests_total` and `triage_http_request_duration_seconds` (buckets 0.25 s
+  to 360 s) by route template, method and status code, for `/triage` and `/history` only.
+  `prometheus-client` joins the `api` extra.
+- **SLI recording rules** (`templates/triage-slis.yaml`): with
+  `triage.slis.prometheusRule.enabled`, a PrometheusRule records availability over 5m, 30m,
+  1h and 6h, plus latency once `triage.slis.latencyThresholdS` is set to a bucket bound. Off
+  by default, since no Prometheus is installed. The SLO targets and the latency threshold
+  aren't chosen yet; `docs/INFRASTRUCTURE.md` says how to measure for them.
 - **arm64 images** (ADR 0031): CI builds, scans, benches and container-tests both images
   natively on `ubuntu-24.04-arm` as well as `ubuntu-24.04`, and publish pushes
   `<version>-<sha7>` as a multi-architecture index of the two checked pushes. The Trivy and

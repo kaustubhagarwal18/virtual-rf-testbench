@@ -1,0 +1,52 @@
+{{- /*
+Recording rules for the triage API's SLIs (ADR 0032), as a PrometheusRule for the Prometheus
+Operator; off by default, since no Prometheus runs in the cluster yet. Each SLI is recorded
+over 5m, 30m, 1h and 6h, the windows multiwindow burn-rate alerts pair up.
+
+- Availability: the share of /triage and /history requests not answered with a 5xx.
+- Latency: the share of successful /triage requests answered within
+  triage.slis.latencyThresholdS. The threshold isn't chosen yet, so these rules are left out
+  until it is set. It must be a histogram bucket bound, because the SLI is read from that
+  bucket; any other value stops rendering.
+
+No alert rules: they need SLO targets, which wait for /triage to be measured.
+*/ -}}
+{{- $slis := .Values.triage.slis | default dict -}}
+{{- $rule := $slis.prometheusRule | default dict -}}
+{{- $bounds := list 0.25 0.5 1.0 2.5 5.0 10.0 15.0 20.0 30.0 45.0 60.0 90.0 120.0 180.0 240.0 300.0 360.0 -}}
+{{- $raw := $slis.latencyThresholdS -}}
+{{- $threshold := "" -}}
+{{- if and (not (kindIs "invalid" $raw)) (ne (toString $raw) "") -}}
+{{- $threshold = float64 $raw -}}
+{{- if not (has $threshold $bounds) -}}
+{{- fail (printf "triage.slis.latencyThresholdS must be a histogram bucket bound in seconds (triage.metrics.LATENCY_BUCKETS_S: %s), not %v" (join ", " $bounds) $raw) -}}
+{{- end -}}
+{{- end -}}
+{{- if $rule.enabled }}
+{{- $component := dict "context" . "component" "triage" -}}
+{{- $namespace := .Release.Namespace -}}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "vrf.componentName" (dict "context" . "suffix" "triage-slis") }}
+  labels:
+    {{- include "vrf.labels" $component | nindent 4 }}
+spec:
+  groups:
+    - name: triage-slis
+      rules:
+        {{- range $window := list "5m" "30m" "1h" "6h" }}
+        - record: triage:sli_availability:ratio_rate{{ $window }}
+          expr: |
+            sum(rate(triage_http_requests_total{namespace="{{ $namespace }}", route=~"/triage|/history", status_code!~"5.."}[{{ $window }}]))
+            /
+            sum(rate(triage_http_requests_total{namespace="{{ $namespace }}", route=~"/triage|/history"}[{{ $window }}]))
+        {{- if ne (toString $threshold) "" }}
+        - record: triage:sli_latency:ratio_rate{{ $window }}
+          expr: |
+            sum(rate(triage_http_request_duration_seconds_bucket{namespace="{{ $namespace }}", route="/triage", status_code=~"2..", le=~`{{ printf "%v" $threshold | regexQuoteMeta }}(\.0)?`}[{{ $window }}]))
+            /
+            sum(rate(triage_http_request_duration_seconds_count{namespace="{{ $namespace }}", route="/triage", status_code=~"2.."}[{{ $window }}]))
+        {{- end }}
+        {{- end }}
+{{- end }}

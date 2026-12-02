@@ -264,7 +264,8 @@ flowchart LR
 
 The API (ADR 0010) keeps the history in memory, loaded from `triage/data/runs/history/` at
 start, and adds to it through `POST /history`. It listens on localhost and talks only to the
-local Ollama.
+local Ollama. `GET /metrics` counts and times `/triage` and `/history` for Prometheus,
+from middleware outside the handlers (`triage/metrics.py`, ADR 0032).
 
 ## Three test suites
 
@@ -336,6 +337,7 @@ flowchart LR
 | Checks on a verdict | the `[[checks]]` and `[facts.*]` in `triage/packs/rf-bench.toml`; `triage/checks.py` applies them, `triage/facts.py` holds the fact kinds |
 | Abstaining from retrieval, and its threshold | `triage/abstain.py`, `tools/calibrate_abstention.py` |
 | The HTTP API | `triage/api.py` |
+| The API's request metrics, histogram buckets and SLI recording rules | `triage/metrics.py`, `charts/virtual-rf-testbench/templates/triage-slis.yaml` |
 | Triage of a failed bench run in CI, and its comment section | `tools/save_failed_run.py`, `triage/failures.py`, `tools/ci_triage.py`, the `triage` job in `.github/workflows/ci.yml` |
 | Evaluation scenarios and running them | `triage/evaluate.py` |
 | Outcomes, scores and the 95% interval | `triage/scores.py` |

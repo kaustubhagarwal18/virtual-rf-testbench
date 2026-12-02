@@ -83,8 +83,11 @@
    drafted (`gitops/`, ADR 0030) and checked by `tests/unit/gitops/`, but not yet synced to
    a live cluster. CI publishes both images for `linux/amd64` and `linux/arm64` (ADR 0031),
    and the minikube values pin the first multi-architecture tag, `0.1.0-81870d0`, so they
-   run on an Apple silicon node. OpenBao and observability, including
-   metrics and SLOs for the triage API, are planned.
+   run on an Apple silicon node. The triage API serves request metrics at `/metrics`, and
+   the chart has recording rules for its availability and latency SLIs, switched off
+   (ADR 0032). Planned: Prometheus itself, with a ServiceMonitor for the triage API;
+   measuring `/triage` latency, then choosing the SLO targets and the latency threshold
+   from it; alert rules once there are targets; and OpenBao.
 4. **The tag-bump pull request.** CI opens a pull request that bumps the tags in
    `gitops/envs/minikube/values.yaml` to the ones the publish job just pushed. Today they
    are changed by hand.
