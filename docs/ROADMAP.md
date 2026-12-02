@@ -82,11 +82,13 @@
    tests. The Argo CD Application and the minikube values file that pins the image tags are
    drafted (`gitops/`, ADR 0030) and checked by `tests/unit/gitops/`, but not yet synced to
    a live cluster. Both images are published for `linux/amd64` only, so on an Apple silicon
-   Mac they may need `linux/arm64` builds first. The triage API serves request metrics at
-   `/metrics`, and the chart has recording rules for its availability and latency SLIs,
-   switched off (ADR 0032). Planned: Prometheus itself, with a ServiceMonitor for the
-   triage API; measuring `/triage` latency, then choosing the SLO targets and the latency
-   threshold from it; alert rules once there are targets; and OpenBao.
+   Mac they may need `linux/arm64` builds first. Native arm64 builds are drafted in CI
+   (ADR 0031) but not yet run on GitHub; once they publish, the minikube values move to the
+   first multi-architecture tag. The triage API serves request metrics at `/metrics`, and
+   the chart has recording rules for its availability and latency SLIs, switched off
+   (ADR 0032). Planned: Prometheus itself, with a ServiceMonitor for the triage API;
+   measuring `/triage` latency, then choosing the SLO targets and the latency threshold
+   from it; alert rules once there are targets; and OpenBao.
 4. **The tag-bump pull request.** CI opens a pull request that bumps the tags in
    `gitops/envs/minikube/values.yaml` to the ones the publish job just pushed. Today they
    are changed by hand.

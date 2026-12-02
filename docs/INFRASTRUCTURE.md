@@ -277,11 +277,13 @@ the API's own port.
 
 ## CI chain
 
-Each image is built once, scanned, SBOM'd and saved; every later job uses that exact image.
+Each image is built once per architecture, scanned, SBOM'd and saved; every later job uses
+that exact image (ADR 0011). The image, bench and container-test jobs run twice, natively:
+`amd64` on `ubuntu-24.04` and `arm64` on `ubuntu-24.04-arm` (ADR 0031).
 
 ```
-image (build, Trivy, Syft, save, ID) ──► bench
-triage-image (same) ──────────────────► triage-smoke
+image (amd64, arm64: build, arch check, Trivy, Syft, save, ID) ──► bench (amd64, arm64)
+triage-image (same) ─────────────────────────────────────────────► triage-smoke (amd64, arm64)
 lint, test, secrets ─────────────────┐
 image, bench ────────────────────────┤──► publish (main only, packages:write)
 triage-image, triage-smoke ──────────┘
@@ -289,8 +291,14 @@ bench (if failed) ───────────────────► t
 all jobs ────────────────────────────► report (!cancelled(), PRs only)
 ```
 
+**Publishing both architectures.** For each image, publish loads the amd64 archive, checks
+its ID, pushes it as `<version>-<sha7>-amd64` and checks the registry's manifest points at
+that same image config; then the same for arm64. `docker buildx imagetools create` then writes
+`<version>-<sha7>` as an index of the two, which is the tag a deployment pins.
+
 **What leaves the machine:** images are pushed to `ghcr.io` only from pushes to main,
-tagged `<version>-<sha7>`. No telemetry. Ollama is called in CI only by the `triage` job,
+tagged `<version>-<sha7>` (the multi-architecture index) and `<version>-<sha7>-<arch>`. No
+telemetry. Ollama is called in CI only by the `triage` job,
 which runs only when the bench fails.
 
 ## Container tests

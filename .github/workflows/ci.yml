@@ -16,10 +16,13 @@ env:
   UV_VERSION: "0.13.7"
   GITLEAKS_VERSION: "8.30.1"
   GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  # One archive per runner architecture: the image jobs run on both amd64 and arm64 runners.
   TRIVY_VERSION: "0.76.1"
-  TRIVY_SHA256: "c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0"
+  TRIVY_AMD64_SHA256: "c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0"
+  TRIVY_ARM64_SHA256: "e174dff2a6dba5e3ae41f8d0537a6324405bd08132497340304c6b20e0f16a1f"
   SYFT_VERSION: "1.57.1"
-  SYFT_SHA256: "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c"
+  SYFT_AMD64_SHA256: "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c"
+  SYFT_ARM64_SHA256: "aa3d3e07344f590bcce8d31043b752daa76c8a56c2aa34ceeee63c6168152582"
   # make chart-lint and the chart tests render the Helm chart.
   HELM_VERSION: "4.3.1"
   HELM_SHA256: "0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b"
@@ -95,8 +98,17 @@ jobs:
           retention-days: 7
 
   image:
-    name: Image (build and scan)
-    runs-on: ubuntu-24.04
+    name: Image (build and scan, ${{ matrix.arch }})
+    # Each architecture is built natively on its own runner, so no step runs under emulation.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,15 +118,25 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: Build the simulator image
         run: make image
+      - name: Check it was built for this runner's architecture
+        env:
+          MATRIX_ARCH: ${{ matrix.arch }}
+        run: |
+          built=$(docker image inspect --format '{{.Architecture}}' "$(make --silent image-name)")
+          if [ "$built" != "$MATRIX_ARCH" ]; then
+            echo "::error::built a $built image on the $MATRIX_ARCH runner"; exit 1
+          fi
       - name: Record its ID, so later jobs can check they load this exact image
         run: docker image inspect --format '{{.Id}}' "$(make --silent image-name)" > image-id.txt
       - name: Install Trivy and Syft
         uses: ./.github/actions/install-scanners
         with:
           trivy-version: ${{ env.TRIVY_VERSION }}
-          trivy-sha256: ${{ env.TRIVY_SHA256 }}
+          trivy-amd64-sha256: ${{ env.TRIVY_AMD64_SHA256 }}
+          trivy-arm64-sha256: ${{ env.TRIVY_ARM64_SHA256 }}
           syft-version: ${{ env.SYFT_VERSION }}
-          syft-sha256: ${{ env.SYFT_SHA256 }}
+          syft-amd64-sha256: ${{ env.SYFT_AMD64_SHA256 }}
+          syft-arm64-sha256: ${{ env.SYFT_ARM64_SHA256 }}
       - name: Scan the image; fail on a fixable high or critical vulnerability
         run: >-
           ./trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress
@@ -128,7 +150,7 @@ jobs:
       - name: Keep the image and its ID for the bench and publish jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: simulator-image
+          name: simulator-image-${{ matrix.arch }}
           path: |
             simulators.tar
             image-id.txt
@@ -137,14 +159,22 @@ jobs:
       - name: Keep the bill of materials
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: simulator-sbom
+          name: simulator-sbom-${{ matrix.arch }}
           path: simulators.sbom.spdx.json
           if-no-files-found: error
           retention-days: 30
 
   triage-image:
-    name: Triage image (build and scan)
-    runs-on: ubuntu-24.04
+    name: Triage image (build and scan, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,6 +184,14 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: Build the triage image
         run: make triage-image
+      - name: Check it was built for this runner's architecture
+        env:
+          MATRIX_ARCH: ${{ matrix.arch }}
+        run: |
+          built=$(docker image inspect --format '{{.Architecture}}' "$(make --silent triage-image-name)")
+          if [ "$built" != "$MATRIX_ARCH" ]; then
+            echo "::error::built a $built image on the $MATRIX_ARCH runner"; exit 1
+          fi
       - name: Record its ID, so later jobs can check they load this exact image
         run: >-
           docker image inspect --format '{{.Id}}' "$(make --silent triage-image-name)"
@@ -162,9 +200,11 @@ jobs:
         uses: ./.github/actions/install-scanners
         with:
           trivy-version: ${{ env.TRIVY_VERSION }}
-          trivy-sha256: ${{ env.TRIVY_SHA256 }}
+          trivy-amd64-sha256: ${{ env.TRIVY_AMD64_SHA256 }}
+          trivy-arm64-sha256: ${{ env.TRIVY_ARM64_SHA256 }}
           syft-version: ${{ env.SYFT_VERSION }}
-          syft-sha256: ${{ env.SYFT_SHA256 }}
+          syft-amd64-sha256: ${{ env.SYFT_AMD64_SHA256 }}
+          syft-arm64-sha256: ${{ env.SYFT_ARM64_SHA256 }}
       - name: Scan the image; fail on a fixable high or critical vulnerability
         run: >-
           ./trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress
@@ -178,7 +218,7 @@ jobs:
       - name: Keep the image and its ID for the container tests and publish jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: triage-image
+          name: triage-image-${{ matrix.arch }}
           path: |
             triage.tar
             image-id.txt
@@ -187,15 +227,23 @@ jobs:
       - name: Keep the bill of materials
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: triage-sbom
+          name: triage-sbom-${{ matrix.arch }}
           path: triage.sbom.spdx.json
           if-no-files-found: error
           retention-days: 30
 
   triage-smoke:
-    name: Triage image (container tests)
+    name: Triage image (container tests, ${{ matrix.arch }})
     needs: [triage-image]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -212,7 +260,7 @@ jobs:
       - name: Fetch the scanned image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: triage-image
+          name: triage-image-${{ matrix.arch }}
       - name: Load it, checking it is the image that was scanned; nothing is rebuilt
         id: triage-image
         uses: ./.github/actions/load-image
@@ -226,9 +274,17 @@ jobs:
         run: make triage-smoke
 
   bench:
-    name: Bench (containers)
+    name: Bench (containers, ${{ matrix.arch }})
     needs: [image]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -244,7 +300,7 @@ jobs:
       - name: Fetch the scanned image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: simulator-image
+          name: simulator-image-${{ matrix.arch }}
       - name: Load it, checking it is the image that was scanned
         uses: ./.github/actions/load-image
         with:
@@ -262,7 +318,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bench-reports
+          name: bench-reports-${{ matrix.arch }}
           path: reports/bench-junit.xml
           if-no-files-found: warn
           retention-days: 7
@@ -278,7 +334,7 @@ jobs:
         if: ${{ failure() && hashFiles('reports/failed-run/results.json') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: failed-run
+          name: failed-run-${{ matrix.arch }}
           path: reports/failed-run
           retention-days: 7
       - name: Stop the bench
@@ -305,12 +361,20 @@ jobs:
           cache-python: true
       - name: Install dependencies from the lockfile
         run: uv sync --locked
-      - name: Fetch the failed run
+      - name: Fetch the failed run from the amd64 bench
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        # No artifact means the bench failed before the suite ran; the section says so.
+        # No artifact from either architecture means the bench failed before the suite ran;
+        # the section says so.
         continue-on-error: true
         with:
-          name: failed-run
+          name: failed-run-amd64
+          path: reports/failed-run
+      - name: Or from the arm64 bench, when only that one failed
+        if: ${{ hashFiles('reports/failed-run/results.json') == '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: failed-run-arm64
           path: reports/failed-run
       - name: Restore Ollama and its models
         id: ollama-cache
@@ -390,37 +454,66 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: ${{ env.UV_VERSION }}
-      - name: Fetch the scanned image
+      - name: Fetch the scanned amd64 image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ matrix.image.artifact }}
-      - name: Load it, checking it is the image that was scanned and tested
-        id: loaded
-        uses: ./.github/actions/load-image
+          name: ${{ matrix.image.artifact }}-amd64
+          path: amd64
+      - name: Fetch the scanned arm64 image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          archive: ${{ matrix.image.archive }}
-          id-file: image-id.txt
-          name-target: ${{ matrix.image.name-target }}
-      - name: Push it to GitHub Container Registry, tagged with its version and commit
+          name: ${{ matrix.image.artifact }}-arm64
+          path: arm64
+      - name: Log in to GitHub Container Registry
         env:
           GH_TOKEN: ${{ github.token }}
-          LOCAL_IMAGE: ${{ steps.loaded.outputs.image }}
-          REPOSITORY: ${{ matrix.image.repository }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      # Both archives load under the same local name, so each is pushed before the next load.
+      - name: Load the amd64 image, checking it is the one that was scanned and tested
+        id: amd64
+        uses: ./.github/actions/load-image
+        with:
+          archive: amd64/${{ matrix.image.archive }}
+          id-file: amd64/image-id.txt
+          name-target: ${{ matrix.image.name-target }}
+      - name: Push the amd64 image
+        id: push-amd64
+        uses: ./.github/actions/push-platform-image
+        with:
+          local-image: ${{ steps.amd64.outputs.image }}
+          expected-id: ${{ steps.amd64.outputs.id }}
+          repository: ${{ matrix.image.repository }}
+          arch: amd64
+      - name: Load the arm64 image, checking it is the one that was scanned and tested
+        id: arm64
+        uses: ./.github/actions/load-image
+        with:
+          archive: arm64/${{ matrix.image.archive }}
+          id-file: arm64/image-id.txt
+          name-target: ${{ matrix.image.name-target }}
+      - name: Push the arm64 image
+        uses: ./.github/actions/push-platform-image
+        with:
+          local-image: ${{ steps.arm64.outputs.image }}
+          expected-id: ${{ steps.arm64.outputs.id }}
+          repository: ${{ matrix.image.repository }}
+          arch: arm64
+      - name: Join both under one multi-architecture tag
+        env:
+          TAG: ${{ steps.push-amd64.outputs.tag }}
         # Tags are immutable by convention (version-commit), so a deployment pins one exactly;
-        # nothing is ever tagged latest.
+        # nothing is ever tagged latest. The index only lists the two pushed manifests, so the
+        # image IDs checked above are what a node of either architecture pulls.
         run: |
-          owner=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
-          remote="ghcr.io/${owner}/${REPOSITORY}:${LOCAL_IMAGE##*:}-${GITHUB_SHA::7}"
-          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker tag "$LOCAL_IMAGE" "$remote"
-          docker push "$remote"
-          digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
-            "$remote" | grep -m 1 "^ghcr.io/${owner}/${REPOSITORY}@" || true)
-          if [ -z "$digest" ]; then
-            echo "::warning::docker didn't report a digest for $remote; the push log above has it"
-            digest="not reported"
+          docker buildx imagetools create --tag "$TAG" "${TAG}-amd64" "${TAG}-arm64"
+          digest=$(docker buildx imagetools inspect "$TAG" --format '{{json .Manifest}}' \
+            | jq -r '.digest')
+          platforms=$(docker buildx imagetools inspect --raw "$TAG" \
+            | jq -r '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort | join(",")')
+          if [ "$platforms" != "linux/amd64,linux/arm64" ]; then
+            echo "::error::$TAG lists $platforms, expected linux/amd64,linux/arm64"; exit 1
           fi
-          echo "Pushed \`$remote\` as \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pushed \`$TAG\` ($platforms) as \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
 
   secrets:
     name: Secret scan
@@ -483,7 +576,8 @@ jobs:
           TRIAGE_SMOKE_RESULT: ${{ needs.triage-smoke.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
-        # The test-reports folder name follows the Python version in the test job's matrix.
+        # The test-reports folder name follows the Python version in the test job's matrix, and
+        # each bench-reports folder its architecture; both benches' results are counted.
         # A failed bench was triaged; a missing verdict file then means the triage job failed.
         run: |
           triage=()
@@ -491,7 +585,9 @@ jobs:
             triage=(--triage reports/triage-reports/triage.md)
           fi
           uv run python -m tools.pr_comment \
-            reports/test-reports-3.13/junit.xml reports/bench-reports/bench-junit.xml \
+            reports/test-reports-3.13/junit.xml \
+            reports/bench-reports-amd64/bench-junit.xml \
+            reports/bench-reports-arm64/bench-junit.xml \
             --coverage reports/test-reports-3.13/coverage.xml --coverage-floor 80 \
             --job "Lint=$LINT_RESULT" --job "Test (Python 3.13)=$TEST_RESULT" \
             --job "Image (build and scan)=$IMAGE_RESULT" \

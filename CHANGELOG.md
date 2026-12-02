@@ -18,6 +18,10 @@ it, so the package version moves only with a release.
   1h and 6h, plus latency once `triage.slis.latencyThresholdS` is set to a bucket bound. Off
   by default, since no Prometheus is installed. The SLO targets and the latency threshold
   aren't chosen yet; `docs/INFRASTRUCTURE.md` says how to measure for them.
+- **arm64 images** (ADR 0031): CI builds, scans, benches and container-tests both images
+  natively on `ubuntu-24.04-arm` as well as `ubuntu-24.04`, and publish pushes
+  `<version>-<sha7>` as a multi-architecture index of the two checked pushes. The Trivy and
+  Syft downloads are checked against each architecture's own SHA-256. Not yet run on GitHub.
 - **Argo CD deploy** (`gitops/`, ADR 0030): an Application that renders the chart from
   `main` into the `virtual-rf-testbench` namespace with automated sync, prune and
   self-heal, and a minikube values file pinning both images to `0.1.0-e4c115e`.
