@@ -5,6 +5,7 @@ Service-level property over all five Services, so a new workload or Service that
 rule fails here without a test of its own.
 """
 
+import re
 import shutil
 import subprocess  # nosec B404 - runs the helm CLI with fixed arguments, no shell
 from collections.abc import Callable, Iterator
@@ -13,6 +14,14 @@ from typing import Any
 
 import pytest
 import yaml
+
+from triage.metrics import (
+    DURATION_METRIC,
+    LATENCY_BUCKETS_S,
+    REQUESTS_METRIC,
+    SLI_ROUTES,
+    RequestMetrics,
+)
 
 CHART = Path(__file__).resolve().parents[3] / "charts" / "virtual-rf-testbench"
 """The chart under test."""
@@ -59,6 +68,18 @@ INVALID_RELEASES = {"123": "vrf-123", "1e3": "vrf-1e3", "vrf.prod": "vrf-prod", 
 
 SHARED_PREFIX = "a" * 48
 """A long prefix two release names share, so cutting them to fit leaves the same text."""
+
+EVERY_OPTIONAL_OBJECT = ("networkPolicy.enabled=true", "triage.slis.prometheusRule.enabled=true")
+"""Settings that switch on every object the chart leaves out by default."""
+
+SLI_WINDOWS = ("5m", "30m", "1h", "6h")
+"""The windows each SLI is recorded over."""
+
+RATIO_SIDES = 2
+"""A ratio rule reads its metric twice: good events over valid ones."""
+
+NOT_BUCKET_BOUNDS = ("50", "0.1", "400", "-1")
+"""Latency thresholds that aren't histogram bucket bounds, so no SLI can be read at them."""
 
 Manifest = dict[str, Any]
 """One rendered Kubernetes object."""
@@ -438,11 +459,11 @@ def test_simulators_check_identity_only_at_start_up(
 def test_every_label_value_stays_a_string(render: Render, value: str, set_as: str) -> None:
     """A release name or nameOverride YAML would read as bool, number or null stays a string."""
     if set_as == "release":
-        manifests = render("networkPolicy.enabled=true", release=value)
+        manifests = render(*EVERY_OPTIONAL_OBJECT, release=value)
     elif set_as == "nameOverride":
-        manifests = render("networkPolicy.enabled=true", f"nameOverride={value}")
+        manifests = render(*EVERY_OPTIONAL_OBJECT, f"nameOverride={value}")
     else:
-        manifests = render("networkPolicy.enabled=true", string_settings=(f"nameOverride={value}",))
+        manifests = render(*EVERY_OPTIONAL_OBJECT, string_settings=(f"nameOverride={value}",))
     label_maps = [labels for found in manifests for labels in _label_maps(found)]
     assert label_maps
     for labels in label_maps:
@@ -463,7 +484,7 @@ def test_every_name_fits_and_stays_distinct(
     render: Render, settings: tuple[str, ...], release: str
 ) -> None:
     """With the longest names allowed, every object's name fits in 63 and none collide."""
-    manifests = render("networkPolicy.enabled=true", *settings, release=release)
+    manifests = render(*EVERY_OPTIONAL_OBJECT, *settings, release=release)
     names = [(found["kind"], found["metadata"]["name"]) for found in manifests]
     for kind, name in names:
         assert len(name) <= MAX_NAME_LENGTH, f"{kind} {name} is {len(name)} characters"
@@ -541,7 +562,7 @@ def test_two_long_releases_never_share_a_name(
         {
             (found["kind"], found["metadata"]["name"])
             for found in render(
-                "networkPolicy.enabled=true",
+                *EVERY_OPTIONAL_OBJECT,
                 *setup.get("settings", ()),
                 release=setup.get("release", RELEASE),
             )
@@ -569,3 +590,131 @@ def test_the_documented_selector_finds_only_the_history_claim(manifests: list[Ma
         if _selects(selector, found["metadata"]["labels"])
     ]
     assert claims == [f"{PREFIX}-triage-history"]
+
+
+def _sli_rules(render: Render, *settings: str) -> dict[str, str]:
+    """Render the SLI rules and return each recorded name with its expression.
+
+    Args:
+        render: Renders the chart.
+        *settings: Extra values as key=value, each passed with --set.
+
+    Returns:
+        Each rule's recorded name mapped to its PromQL expression.
+    """
+    (rule,) = _of_kind(
+        render("triage.slis.prometheusRule.enabled=true", *settings), "PrometheusRule"
+    )
+    (group,) = rule["spec"]["groups"]
+    return {found["record"]: found["expr"] for found in group["rules"]}
+
+
+def _latency_bound_pattern(expression: str) -> str:
+    """Return the le regex a latency rule reads its bucket with.
+
+    Args:
+        expression: The rule's PromQL expression.
+
+    Returns:
+        The regex between the backticks of le=~.
+    """
+    found = re.search(r"le=~`([^`]*)`", expression)
+    assert found, expression
+    return found.group(1)
+
+
+def _emitted_bounds() -> dict[float, str]:
+    """Return each finite bucket bound with the le text the service exposes it under.
+
+    Returns:
+        Each bound in seconds mapped to its le label value, such as 30.0 to "30.0".
+    """
+    metrics = RequestMetrics()
+    metrics.observe("/triage", "POST", 200, 1.0)
+    return {
+        float(sample.labels["le"]): sample.labels["le"]
+        for family in metrics.registry.collect()
+        for sample in family.samples
+        if sample.name == f"{DURATION_METRIC}_bucket" and sample.labels["le"] != "+Inf"
+    }
+
+
+@pytest.mark.parametrize("missing", ["triage.slis=null", "triage.slis.prometheusRule=null"])
+def test_a_missing_sli_section_renders_no_rules(render: Render, missing: str) -> None:
+    """Values that leave out the SLI settings, as an older values file does, render no rules."""
+    assert not _of_kind(render(missing), "PrometheusRule")
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_the_sli_rules_render_only_when_enabled(render: Render, enabled: bool) -> None:
+    """The PrometheusRule appears only when triage.slis.prometheusRule.enabled is true."""
+    rules = _of_kind(
+        render(f"triage.slis.prometheusRule.enabled={str(enabled).lower()}"), "PrometheusRule"
+    )
+    assert bool(rules) == enabled
+
+
+@pytest.mark.parametrize(
+    "unset", [(), ("triage.slis.latencyThresholdS=null",)], ids=["empty", "null"]
+)
+def test_without_a_threshold_only_availability_is_recorded(
+    render: Render, unset: tuple[str, ...]
+) -> None:
+    """With the threshold empty or null, every window records availability and nothing else."""
+    rules = _sli_rules(render, *unset)
+    assert sorted(rules) == sorted(
+        f"triage:sli_availability:ratio_rate{window}" for window in SLI_WINDOWS
+    )
+
+
+def test_availability_counts_the_sli_routes_in_the_release_namespace(render: Render) -> None:
+    """Availability reads the request counter for exactly the counted routes, in one namespace."""
+    for expression in _sli_rules(render).values():
+        assert expression.count(f"{REQUESTS_METRIC}_total{{") == RATIO_SIDES
+        assert expression.count('namespace="default"') == RATIO_SIDES
+        route_patterns = re.findall(r'route=~"([^"]*)"', expression)
+        assert len(route_patterns) == RATIO_SIDES
+        assert all(set(pattern.split("|")) == SLI_ROUTES for pattern in route_patterns)
+        assert 'status_code!~"5.."' in expression
+
+
+@pytest.mark.parametrize("bound_s", LATENCY_BUCKETS_S)
+def test_a_threshold_at_a_bucket_bound_reads_exactly_that_bucket(
+    render: Render, bound_s: float
+) -> None:
+    """For every bound, the latency rules' le regex matches that bucket and no other."""
+    rules = _sli_rules(render, f"triage.slis.latencyThresholdS={bound_s}")
+    latency = {name: expr for name, expr in rules.items() if "sli_latency" in name}
+    assert sorted(latency) == sorted(
+        f"triage:sli_latency:ratio_rate{window}" for window in SLI_WINDOWS
+    )
+    emitted = _emitted_bounds()
+    for expression in latency.values():
+        assert f"{DURATION_METRIC}_bucket{{" in expression
+        assert f"{DURATION_METRIC}_count{{" in expression
+        pattern = _latency_bound_pattern(expression)
+        matched = [other for other, text in emitted.items() if re.fullmatch(pattern, text)]
+        assert matched == [bound_s]
+
+
+@pytest.mark.parametrize("threshold", NOT_BUCKET_BOUNDS)
+def test_a_threshold_off_the_bucket_bounds_stops_rendering(threshold: str) -> None:
+    """A latency threshold that isn't a bucket bound fails, naming the bounds to pick from."""
+    finished = _run_template(f"triage.slis.latencyThresholdS={threshold}")
+    assert finished.returncode != 0
+    assert "LATENCY_BUCKETS_S" in finished.stderr
+
+
+def test_a_threshold_that_isnt_a_number_stops_rendering() -> None:
+    """A latency threshold that isn't a number fails rather than reading a bucket of 0."""
+    finished = _run_template(string_settings=("triage.slis.latencyThresholdS=thirty",))
+    assert finished.returncode != 0
+    assert "LATENCY_BUCKETS_S" in finished.stderr
+
+
+def test_the_chart_lists_the_same_bucket_bounds_as_the_service() -> None:
+    """The bounds the chart accepts are triage.metrics.LATENCY_BUCKETS_S, in order."""
+    template = (CHART / "templates" / "triage-slis.yaml").read_text(encoding="utf-8")
+    found = re.search(r"\$bounds := list ([0-9. ]+)", template)
+    assert found
+    assert tuple(float(bound) for bound in found.group(1).split()) == LATENCY_BUCKETS_S

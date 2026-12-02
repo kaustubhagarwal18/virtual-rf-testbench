@@ -36,7 +36,7 @@ lint:
 chart-lint:
 	$(HELM) lint --strict $(CHART) --values $(CHART)/ci/test-values.yaml
 	$(HELM) template vrf $(CHART) --values $(CHART)/ci/test-values.yaml > /dev/null
-	$(HELM) template vrf $(CHART) --values $(CHART)/ci/test-values.yaml --set networkPolicy.enabled=true --set triage.persistence.enabled=false > /dev/null
+	$(HELM) template vrf $(CHART) --values $(CHART)/ci/test-values.yaml --set networkPolicy.enabled=true --set triage.persistence.enabled=false --set triage.slis.prometheusRule.enabled=true > /dev/null
 	$(HELM) template vrf $(CHART) --values gitops/envs/minikube/values.yaml > /dev/null
 
 fmt:

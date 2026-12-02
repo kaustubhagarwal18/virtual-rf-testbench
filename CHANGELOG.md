@@ -9,6 +9,15 @@ it, so the package version moves only with a release.
 
 ### Added
 
+- **Triage API metrics** (`triage/metrics.py`, ADR 0032): `GET /metrics` serves
+  `triage_http_requests_total` and `triage_http_request_duration_seconds` (buckets 0.25 s
+  to 360 s) by route template, method and status code, for `/triage` and `/history` only.
+  `prometheus-client` joins the `api` extra.
+- **SLI recording rules** (`templates/triage-slis.yaml`): with
+  `triage.slis.prometheusRule.enabled`, a PrometheusRule records availability over 5m, 30m,
+  1h and 6h, plus latency once `triage.slis.latencyThresholdS` is set to a bucket bound. Off
+  by default, since no Prometheus is installed. The SLO targets and the latency threshold
+  aren't chosen yet; `docs/INFRASTRUCTURE.md` says how to measure for them.
 - **Argo CD deploy** (`gitops/`, ADR 0030): an Application that renders the chart from
   `main` into the `virtual-rf-testbench` namespace with automated sync, prune and
   self-heal, and a minikube values file pinning both images to `0.1.0-e4c115e`.

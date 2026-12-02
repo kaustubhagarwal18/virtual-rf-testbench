@@ -211,6 +211,70 @@ emulates amd64, the pods fail with an exec format error. Not yet tried; publishi
 **What leaves the machine:** Argo CD clones this public repository from GitHub and the node
 pulls the two public images from `ghcr.io`, both without credentials.
 
+## Triage metrics and SLIs
+
+The triage API serves `GET /metrics` in Prometheus' text format (ADR 0032):
+`triage_http_requests_total` and the histogram `triage_http_request_duration_seconds`,
+both by route template, method and status code. Only `/triage` and `/history` are counted;
+probes, `/health` and `/metrics` aren't.
+
+| SLI | Good | Out of |
+|---|---|---|
+| Availability | `/triage` and `/history` requests not answered with a 5xx | all of them |
+| Latency | 2xx `/triage` requests answered within the threshold | all 2xx `/triage` requests |
+
+**Not decided yet: the SLO targets and the latency threshold.** They wait until `/triage`
+has been measured on this machine, as below. The threshold must be one of the histogram's
+bucket bounds (`triage.metrics.LATENCY_BUCKETS_S`, 0.25 s to 360 s), because the SLI is
+read from that bucket. Alert rules wait for the targets.
+
+**Recording rules.** With `triage.slis.prometheusRule.enabled=true`, the chart renders a
+`PrometheusRule` that records `triage:sli_availability:ratio_rate<window>` for 5m, 30m, 1h
+and 6h. Once `triage.slis.latencyThresholdS` is set, it also records
+`triage:sli_latency:ratio_rate<window>`. It is off by default, because it needs the
+Prometheus Operator and none is installed. Scraping will also need a ServiceMonitor, and,
+with NetworkPolicies on, a rule that lets Prometheus reach port 8000; neither exists yet.
+
+### Measuring the triage API
+
+This needs Ollama running with both models pulled, and `jq`. Start the API in one terminal:
+
+```
+make triage-api
+```
+
+In another, post each question run once. There are 39, and each takes as long as the model
+does:
+
+```
+for run in triage/data/runs/questions/*/; do jq -n --slurpfile results "${run}results.json" '{results: $results[0]}' | curl -s -o /dev/null -X POST http://127.0.0.1:8000/triage -H 'Content-Type: application/json' -d @-; done
+```
+
+Then read the histogram. Each `_bucket` line is the number of successful answers at or under
+its `le` bound in seconds, and `_count` is the total, so the share under a bound is the one
+divided by the other:
+
+```
+curl -s http://127.0.0.1:8000/metrics | grep 'method="POST",route="/triage",status_code="200"'
+```
+
+With Prometheus scraping the cluster, the same numbers come from PromQL. The 95th
+percentile over the last day:
+
+```
+histogram_quantile(0.95, sum by (le) (rate(triage_http_request_duration_seconds_bucket{route="/triage", status_code=~"2.."}[1d])))
+```
+
+The share of answers within 30 s, as an example bound:
+
+```
+sum(rate(triage_http_request_duration_seconds_bucket{route="/triage", status_code=~"2..", le="30.0"}[1d])) / sum(rate(triage_http_request_duration_seconds_count{route="/triage", status_code=~"2.."}[1d]))
+```
+
+The question runs are the evaluation's, not real traffic, so treat the result as a first
+estimate. Nothing leaves the machine: the metrics are counts and durations only, served on
+the API's own port.
+
 ## CI chain
 
 Each image is built once, scanned, SBOM'd and saved; every later job uses that exact image.

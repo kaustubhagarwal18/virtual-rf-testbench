@@ -48,6 +48,16 @@ triage:
       memory: 256Mi
     limits:
       memory: 512Mi  # compose mem_limit
+  # Recording rules for the triage API's SLIs (ADR 0032).
+  slis:
+    # A PrometheusRule, which only a cluster running the Prometheus Operator accepts. Off by
+    # default: no Prometheus is installed yet.
+    prometheusRule:
+      enabled: false
+    # The latency SLI's threshold in seconds: one of the histogram's bucket bounds
+    # (triage.metrics.LATENCY_BUCKETS_S). Not chosen yet: measure /triage first (see
+    # docs/INFRASTRUCTURE.md). While empty, the latency rules are left out.
+    latencyThresholdS: ""
 
 # Off by default: minikube's default network doesn't enforce NetworkPolicy. k3s does, so
 # enable it there (not yet verified on a cluster).
